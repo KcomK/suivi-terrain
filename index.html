@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Terrain">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#1f3a5f"><title>Suivi chantier – terrain</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px -apple-system,Segoe UI,Arial,sans-serif;background:#eef1f5;color:#1b2430}
+header{position:sticky;top:0;z-index:5;background:#1f3a5f;color:#fff;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));display:flex;gap:10px;align-items:center}
+header h1{font-size:17px;margin:0;flex:1}header button{background:#2d5a8e;color:#fff;border:0;border-radius:8px;padding:9px 12px;font-size:15px}
+.dot{display:inline-block;min-width:20px;padding:0 6px;border-radius:10px;background:#e08a00;color:#fff;font-size:12px;text-align:center}
+nav{display:flex;overflow-x:auto;background:#fff;border-bottom:1px solid #ccd3dc;position:sticky;top:52px;z-index:4}
+nav button{flex:1;border:0;background:none;padding:12px 10px;font-size:15px;white-space:nowrap;border-bottom:3px solid transparent;color:#456}
+nav button.on{border-color:#1f3a5f;color:#1f3a5f;font-weight:600}
+main{padding:12px;max-width:900px;margin:auto;padding-bottom:80px}
+.card{background:#fff;border-radius:12px;padding:12px;margin:10px 0;box-shadow:0 1px 3px #0002}
+h2{font-size:17px;margin:14px 0 6px}h3{font-size:15px;margin:8px 0 4px}
+input,select,textarea{width:100%;font:inherit;padding:10px;border:1px solid #b8c1cc;border-radius:8px;background:#fff}
+textarea{min-height:80px}label{display:block;font-size:13px;color:#567;margin:8px 0 2px}
+button.p{background:#1f3a5f;color:#fff;border:0;border-radius:8px;padding:12px 16px;font-size:16px}
+button.s{background:#e3e8ef;color:#1f3a5f;border:0;border-radius:8px;padding:10px 14px;font-size:15px}
+button.d{background:#fbe3e3;color:#a22;border:0;border-radius:8px;padding:10px 14px}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.muted{color:#678;font-size:13px}
+.sec{background:#dfe6ee;font-weight:600;padding:6px 10px;border-radius:6px;margin-top:10px}
+.poste{background:#fff;border-radius:10px;padding:10px;margin:6px 0;box-shadow:0 1px 2px #0002}.poste.mod{border-left:5px solid #e08a00}
+.poste .t{font-size:14px}.poste .t b{color:#1f3a5f}.q{display:flex;gap:5px;margin-top:6px;align-items:center}
+.q button{flex:1;padding:9px 0;border:1px solid #b8c1cc;background:#f6f8fa;border-radius:7px;font-size:14px}.q input{width:78px;flex:none;text-align:center;font-size:17px;font-weight:600}
+.b{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;color:#fff;background:#789}.b.r{background:#c22}.b.o{background:#e08a00}.b.g{background:#2a8a4a}
+.ph{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.ph img{width:80px;height:80px;object-fit:cover;border-radius:6px}
+#msg{position:fixed;left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom));background:#1b2430;color:#fff;border-radius:10px;padding:12px;display:none;z-index:9;white-space:pre-wrap}
+</style></head><body>
+<header><h1 id="ttl">Suivi chantier</h1><span id="pend"></span><button id="bsync">⟳ Synchroniser</button></header>
+<nav id="nav"></nav><main id="main"></main><div id="msg"></div>
+<script>
+"use strict";
+// ---------- stockage local (IndexedDB clé/valeur : hors-ligne, conservé sur l'appareil)
+const IDB=new Promise((ok,ko)=>{const r=indexedDB.open("terrain",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
+const kv={async get(k,d){const db=await IDB;return new Promise(ok=>{const q=db.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>ok(q.result===undefined?d:q.result)})},
+ async set(k,v){const db=await IDB;return new Promise(ok=>{const t=db.transaction("kv","readwrite");t.objectStore("kv").put(v,k);t.oncomplete=ok})},
+ async del(k){const db=await IDB;return new Promise(ok=>{const t=db.transaction("kv","readwrite");t.objectStore("kv").delete(k);t.oncomplete=ok})}};
+const $=(s,e=document)=>e.querySelector(s),$$=(s,e=document)=>[...e.querySelectorAll(s)];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const rid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const nowIso=()=>new Date().toISOString();const today=()=>new Date().toISOString().slice(0,10);
+const fr=d=>d?d.split("-").reverse().join("/"):"";
+function msg(t,ms=4000){const m=$("#msg");m.textContent=t;m.style.display="block";clearTimeout(msg.t);if(ms)msg.t=setTimeout(()=>m.style.display="none",ms)}
+let CFG={},S={num:"",tab:"avancement",lot:"",snap:null,ops:{},done:{},q:""};
+const TABS=[["avancement","Avancement"],["visas","Visas"],["meteo","Météo"],["annuaire","Annuaire"],["conso","Consultation"],["notes","Notes / photos"],["cr","CR chantier"],["reg","Réglages"]];
+
+// ---------- opérations (journal de modifications de CET appareil ; jamais d'écrasement du fichier PC)
+async function loadAll(){CFG=await kv.get("cfg",{branch:"main",device:"iPad"});S.ops=await kv.get("ops",{});S.done=await kv.get("done",{});S.num=await kv.get("num","")}
+async function putOp(type,key,data,num){num=num||S.num;S.ops[key]={uid:rid(),key,num,type,ts:nowIso(),data};await kv.set("ops",S.ops);badge()}
+function ovl(key){const o=S.ops[key]||S.done[key];return o?o.data:null}
+function allOps(type){const r={};for(const o of [...Object.values(S.done),...Object.values(S.ops)])if(o.type===type&&o.num===S.num)r[o.key]=o;return Object.values(r)}
+function badge(){const n=Object.keys(S.ops).length;$("#pend").innerHTML=n?`<span class="dot">${n}</span>`:""}
+
+// ---------- photos
+async function shrink(file){const url=URL.createObjectURL(file);const im=await new Promise((ok,ko)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=ko;i.src=url});
+ const k=Math.min(1,1600/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(url);
+ return new Promise(ok=>c.toBlob(ok,"image/jpeg",.8))}
+async function addPhotos(files){const ids=[];for(const f of files){const id=rid();await kv.set("photo:"+id,await shrink(f));ids.push(id)}return ids}
+async function thumbs(ids){let h="";for(const id of ids||[]){const b=await kv.get("photo:"+id);if(b)h+=`<img src="${URL.createObjectURL(b)}">`}return h?`<div class="ph">${h}</div>`:""}
+
+// ---------- rendu
+function shell(){$("#ttl").textContent=S.num?`${S.num}`:"Suivi chantier";
+ $("#nav").innerHTML=TABS.map(([k,l])=>`<button class="${S.tab===k?"on":""}" data-t="${k}">${l}</button>`).join("");
+ $$("#nav button").forEach(b=>b.onclick=()=>{S.tab=b.dataset.t;render()})}
+async function render(){shell();badge();const m=$("#main");
+ if(S.tab==="reg")return reglages(m);
+ if(!S.snap){m.innerHTML=`<div class="card">Aucune affaire sur cet appareil.<br><span class="muted">Réglages → saisir le dépôt GitHub et le jeton, puis « Synchroniser » (réseau nécessaire une seule fois).</span></div>`;return}
+ ({avancement:vAvanc,visas:vVisas,meteo:vMeteo,annuaire:vAnnuaire,conso:vConso,notes:vNotes,cr:vCR})[S.tab](m)}
+
+// --- Avancement
+function vAvanc(m){const lots=S.snap.lots||[];if(!S.lot||!lots.find(l=>l.id===S.lot))S.lot=lots[0]?.id||"";const l=lots.find(x=>x.id===S.lot);
+ if(!l){m.innerHTML='<div class="card">Aucun lot.</div>';return}
+ let h=`<select id="lot">${lots.map(x=>`<option value="${esc(x.id)}" ${x.id===S.lot?"selected":""}>Lot ${esc(x.numero)} – ${esc(x.intitule)}</option>`).join("")}</select>
+ <div class="muted" style="margin:6px 2px">${esc(l.entreprise||"")} · Situation n°${l.sit_num} (${fr(l.sit_date)}) · saisie = avancement cumulé en %</div>
+ <input id="rech" placeholder="Rechercher un poste…" value="${esc(S.q)}">`;
+ let nmod=0,body="";
+ for(const p of l.postes){if(p.type!=="poste"){body+=`<div class="sec" data-s="1">${esc(p.code)} ${esc(p.titre)}</div>`;continue}
+  const o=ovl(`av:${l.id}:${p.id}`),cur=o?o.pct:p.cur,mod=o&&o.pct!==p.cur;if(mod)nmod++;
+  body+=`<div class="poste ${mod?"mod":""}" data-id="${p.id}" data-k="${esc((p.code+" "+p.designation).toLowerCase())}"><div class="t"><b>${esc(p.code)}</b> ${esc(p.designation)} <span class="muted">(${esc(p.qte)} ${esc(p.unite)})</span></div>
+  <div class="muted">Mois précédent : ${p.prev}% · PC : ${p.cur}%</div>
+  <div class="q">${[0,25,50,75,100].map(v=>`<button data-v="${v}">${v}</button>`).join("")}<input type="number" inputmode="decimal" min="0" max="100" step="5" value="${cur}"></div></div>`}
+ m.innerHTML=h+`<div class="muted" style="margin:6px 2px"><span id="nmod">${nmod}</span> poste(s) modifié(s) sur ce lot</div><div id="lst">${body}</div>`;
+ $("#lot").onchange=e=>{S.lot=e.target.value;render()};
+ const filt=()=>{const q=$("#rech").value.toLowerCase();S.q=$("#rech").value;$$(".poste").forEach(e=>e.style.display=e.dataset.k.includes(q)?"":"none")};$("#rech").oninput=filt;filt();
+ const save=async(el,v)=>{v=Math.max(0,Math.min(100,parseFloat(v)||0));const id=el.dataset.id,p=l.postes.find(x=>x.id===id);
+  el.querySelector("input").value=v;await putOp("avancement",`av:${l.id}:${id}`,{lot:l.id,sit:l.sit_num,poste:id,code:p.code,pct:v,base:p.cur});el.classList.toggle("mod",v!==p.cur);$("#nmod").textContent=$$(".poste.mod").length};
+ $$(".poste").forEach(el=>{$$("button",el).forEach(b=>b.onclick=()=>save(el,b.dataset.v));$("input",el).onchange=e=>save(el,e.target.value)})}
+
+// --- Visas
+const VIS=["","VSO","VAO","VAOB","R","NAV"];
+function vVisas(m){const V=S.snap.visas;if(!V||!V.attendus){m.innerHTML='<div class="card">Pas de suivi de visas pour cette affaire.</div>';return}
+ const al=V.alertes||{};let h=`<div class="card"><span class="b ${al.ent?"r":"g"}">${al.ent||0} doc(s) en retard entreprise</span> <span class="b ${al.moe?"r":"g"}">${al.moe||0} pièce(s) à viser (MOE en retard)</span></div>`;
+ const lots=[...new Set(V.attendus.map(a=>a.lot))].sort();
+ for(const lot of lots){h+=`<h2>Lot ${esc(lot)}</h2>`;
+  for(const a of V.attendus.filter(x=>x.lot===lot)){const pcs=V.pieces.filter(p=>p.attendu_id===a.id);
+   h+=`<div class="card"><b>${esc(a.libelle)}</b> <span class="muted">${esc(a.art||"")}</span><br>${a.en_retard?`<span class="b r">Retard ${a.retard} j</span> `:""}${a.a_emettre?`<span class="muted">à émettre le ${fr(a.a_emettre)}</span>`:""} <span class="muted">${pcs.length} pièce(s)</span>
+   ${pcs.map(p=>{const o=ovl("piece:"+p.id),v=o?o.visa:p.visa;return `<div class="row" style="margin-top:6px"><div style="flex:3">${esc(p.nom_fichier)}<br><span class="muted">reçu ${fr(p.recu)}</span></div><span class="b ${p.bordereau?"g":(o?"o":"")}">${esc(v||"à viser")}${p.bordereau?" ✓":""}</span><button class="s" data-p="${p.id}">Ouvrir</button></div>`}).join("")}</div>`}}
+ m.innerHTML=h;$$("[data-p]").forEach(b=>b.onclick=()=>pieceForm(b.dataset.p))}
+function pieceForm(id){const p=S.snap.visas.pieces.find(x=>x.id===id),o=ovl("piece:"+id)||{},g=k=>o[k]!==undefined?o[k]:(p[k]||"");
+ $("#main").innerHTML=`<div class="card"><h2>${esc(p.nom_fichier)}</h2><div class="muted">Reçu le ${fr(p.recu)}${p.bordereau?" · visa émis (bordereau "+esc(p.bordereau)+") : lecture seule":""}</div>
+ <label>Descriptif court</label><input id="f_descriptif" value="${esc(g("descriptif"))}"><label>Visa proposé</label><select id="f_visa">${VIS.map(v=>`<option ${g("visa")===v?"selected":""} value="${v}">${v||"—"}</option>`).join("")}</select>
+ <label>Observations (reprises dans le visa)</label><textarea id="f_observations">${esc(g("observations"))}</textarea><label>Notes internes</label><textarea id="f_notes">${esc(g("notes"))}</textarea>
+ <p class="muted">Le visa est seulement proposé ici : validation et émission du bordereau restent sur le PC.</p>
+ <div class="row"><button class="p" id="ok" ${p.bordereau?"disabled":""}>Enregistrer</button><button class="s" id="ko">Retour</button></div></div>`;
+ $("#ko").onclick=render;$("#ok").onclick=async()=>{const d={piece_id:id,base:{visa:p.visa||"",descriptif:p.descriptif||"",observations:p.observations||"",notes:p.notes||""}};
+  for(const k of ["descriptif","visa","observations","notes"])d[k]=$("#f_"+k).value;await putOp("piece","piece:"+id,d);msg("Enregistré sur l'appareil");render()}}
+
+// --- Annuaire (lecture seule : appel et mail en un appui)
+function vAnnuaire(m){const A=S.snap.annuaire;if(!A||!A.length){m.innerHTML='<div class="card">Annuaire non publié par le PC (Terrain / iPad > Publier vers l\'iPad).</div>';return}
+ const tel=t=>{const n=String(t||"").replace(/[^\d+]/g,"");return n?`<a href="tel:${n}">${esc(t)}</a>`:""};
+ const mails=e=>String(e||"").split(/[\s;,]+/).map(x=>x.replace(/[<>]/g,"")).filter(x=>x.includes("@")).map(x=>`<a href="mailto:${esc(x)}">${esc(x)}</a>`).join("<br>");
+ let h=`<input id="arech" placeholder="Rechercher (nom, lot, entreprise)…" value="${esc(S.aq||"")}"><div id="alst">`;
+ for(const sct of A){h+=`<div class="card" data-k="${esc((sct.titre+" "+sct.contacts.map(c=>c.nom+" "+c.qualite).join(" ")).toLowerCase())}"><h3>${esc(sct.titre)}</h3>${sct.adresse?`<div class="muted">${esc(sct.adresse)}</div>`:""}`;
+  for(const c of sct.contacts)h+=`<div style="border-top:1px solid #e3e8ef;margin-top:8px;padding-top:6px"><b>${esc(c.nom)}</b> <span class="muted">${esc(c.qualite)}</span><div>${[tel(c.tel),tel(c.mobile)].filter(Boolean).join(" · ")}</div><div>${mails(c.email)}</div></div>`;
+  h+="</div>"}
+ m.innerHTML=h+"</div>";const f=()=>{const q=$("#arech").value.toLowerCase();S.aq=$("#arech").value;$$("#alst .card").forEach(e=>e.style.display=e.dataset.k.includes(q)?"":"none")};$("#arech").oninput=f;f()}
+
+// --- Météo : jours d'intempérie (retenu / validé), saisie reprise sur le PC
+function vMeteo(m){const M=S.snap.meteo;if(!M||!M.jours.length){m.innerHTML='<div class="card">Aucun relevé météo publié. Sur le PC : Météo > Actualiser, puis Terrain / iPad > Publier.</div>';return}
+ const st=j=>{const o=ovl("mt:"+j.d);return o?{ret:o.ret||o.conf,conf:o.conf}:{ret:j.ret,conf:j.conf}};
+ const nb=()=>M.jours.filter(j=>st(j).ret).length,nv=()=>M.jours.filter(j=>st(j).conf).length;
+ let h=`<div class="card"><b id="mt_n">${nb()} jour(s) retenu(s), dont ${nv()} validé(s)</b><div class="muted">Seuils : pluie ≥ ${esc(M.seuils.pluie)} mm · rafales &gt; ${esc(M.seuils.rafale)} km/h. Relevé du PC : ${esc(M.maj||"")}. Un jour validé est forcément retenu.</div></div>`;
+ for(const j of M.jours){const s=st(j),mod=s.ret!==j.ret||s.conf!==j.conf;
+  h+=`<div class="poste ${mod?"mod":""}" data-d="${j.d}" style="${s.ret?"background:#fde3e3":""}"><div class="t"><b>${fr(j.d)}</b> · pluie ${j.p==null?"–":esc(j.p)} mm · rafales ${j.r==null?"–":esc(j.r)} km/h ${j.auto?'<span class="b o">seuil dépassé</span>':""}</div>
+  <div class="row" style="margin-top:6px"><label style="display:flex;gap:8px;align-items:center;margin:0;font-size:15px;color:#1b2430"><input type="checkbox" class="mr" style="width:24px;height:24px" ${s.ret?"checked":""}> Retenu</label>
+  <label style="display:flex;gap:8px;align-items:center;margin:0;font-size:15px;color:#1b2430"><input type="checkbox" class="mc" style="width:24px;height:24px" ${s.conf?"checked":""}> Validé</label></div></div>`}
+ m.innerHTML=h;
+ $$(".poste[data-d]").forEach(el=>{const j=M.jours.find(x=>x.d===el.dataset.d);const r=$(".mr",el),c=$(".mc",el);
+  const save=async(who)=>{if(who==="c"&&c.checked)r.checked=true;if(who==="r"&&!r.checked)c.checked=false;
+   await putOp("meteo","mt:"+j.d,{date:j.d,ret:r.checked,conf:c.checked,base:{ret:j.ret,conf:j.conf}});
+   el.style.background=r.checked?"#fde3e3":"";el.classList.toggle("mod",r.checked!==j.ret||c.checked!==j.conf);$("#mt_n").textContent=`${nb()} jour(s) retenu(s), dont ${nv()} validé(s)`};
+  r.onchange=()=>save("r");c.onchange=()=>save("c")})}
+
+// --- Consultation
+function vConso(m){const C=S.snap.consultations||[];if(!C.length){m.innerHTML='<div class="card">Aucune consultation publiée par le PC.</div>';return}
+ let h="";for(const c of C){h+=`<h2>${esc(c.ref||"")} ${esc(c.intitule)}</h2>`;for(const l of c.lots){h+=`<div class="card"><b>Lot ${esc(l.numero)} – ${esc(l.intitule)}</b> <span class="muted">estimatif MOE ${esc(l.moe||"")}</span>`;
+  for(const e of l.ents){const o=ovl(`cn:${c.uid}:${e.aid}`);h+=`<div style="margin-top:8px;border-top:1px solid #e3e8ef;padding-top:6px"><b>${esc(e.nom)}</b> ${e.refus?`<span class="b r">refus</span>`:""} ${e.total?`<span class="b">${esc(e.total)} HT</span>`:""}
+   ${e.versions&&e.versions.length>1?`<div class="muted">Versions : ${e.versions.map(v=>esc(v)).join(" → ")}</div>`:""}${e.motif?`<div class="muted">Motif : ${esc(e.motif)}</div>`:""}${e.note?`<div class="muted">Note : ${esc(e.note)}</div>`:""}${o?`<div class="muted" style="color:#e08a00">À synchroniser : ${esc(o.texte)}</div>`:""}
+   <button class="s" data-c="${esc(c.uid)}" data-a="${e.aid}" style="margin-top:4px">+ Note / question</button></div>`}h+="</div>"}}
+ m.innerHTML=h;$$("[data-c]").forEach(b=>b.onclick=()=>{const t=prompt("Note ou question pour cette entreprise :");if(t)putOp("consult_note",`cn:${b.dataset.c}:${b.dataset.a}:${rid()}`,{consult_uid:b.dataset.c,aid:+b.dataset.a,texte:t,date:today()},"_consultation").then(()=>msg("Note enregistrée"))})}
+
+// --- Notes / photos
+async function vNotes(m){const lots=S.snap.lots||[];const ns=allOps("note").sort((a,b)=>b.ts.localeCompare(a.ts));
+ let h=`<div class="card"><h2>Nouvelle note</h2><label>Date</label><input type="date" id="n_date" value="${today()}"><label>Lot (facultatif)</label><select id="n_lot"><option value="">—</option>${lots.map(l=>`<option value="${esc(l.numero)}">Lot ${esc(l.numero)} – ${esc(l.intitule)}</option>`).join("")}</select>
+ <label>Observation</label><textarea id="n_txt"></textarea><label>Photos</label><input type="file" id="n_ph" accept="image/*" multiple><button class="p" id="n_ok" style="margin-top:10px">Enregistrer la note</button></div><h2>Notes de cet appareil</h2>`;
+ for(const o of ns){h+=`<div class="card"><b>${fr(o.data.date)}</b> ${o.data.lot?"· lot "+esc(o.data.lot):""} ${S.ops[o.key]?'<span class="b o">à synchroniser</span>':'<span class="b g">synchronisée</span>'}<div>${esc(o.data.texte)}</div>${await thumbs(o.data.photos)}</div>`}
+ m.innerHTML=h;$("#n_ok").onclick=async()=>{const t=$("#n_txt").value.trim(),f=$("#n_ph").files;if(!t&&!f.length)return msg("Note vide");const id=rid();
+  await putOp("note","note:"+id,{id,date:$("#n_date").value,lot:$("#n_lot").value,texte:t,photos:await addPhotos(f)});msg("Note enregistrée");render()}}
+
+// --- Compte rendu de chantier
+async function vCR(m){const crs=(S.snap.crs||[]);const own=allOps("cr").sort((a,b)=>b.ts.localeCompare(a.ts));
+ const last=Math.max(0,...crs.map(c=>+c.numero||0),...own.map(o=>+o.data.numero||0));
+ let h=`<button class="p" id="newcr">+ Nouveau compte rendu (n°${last+1})</button><h2>Comptes rendus</h2>`;
+ for(const o of own)h+=`<div class="card"><b>CR n°${esc(o.data.numero)}</b> – ${fr(o.data.date)} ${S.ops[o.key]?'<span class="b o">à synchroniser</span>':'<span class="b g">synchronisé</span>'} <span class="muted">${o.data.points.length} point(s)</span> <button class="s" data-e="${esc(o.key)}">Modifier</button></div>`;
+ for(const c of [...crs].sort((a,b)=>(+b.numero||0)-(+a.numero||0)))if(!own.find(o=>o.data.id===c.id))h+=`<div class="card">CR n°${esc(c.numero)} – ${fr(c.date)} <span class="muted">(sur le PC${c.importe?", importé":""})</span> <button class="s" data-v="${esc(c.id)}">Consulter</button></div>`;
+ m.innerHTML=h;$$("[data-v]").forEach(b=>b.onclick=()=>crView(crs.find(c=>c.id===b.dataset.v)));$("#newcr").onclick=()=>crForm({id:rid(),numero:last+1,date:today(),lieu:S.snap.adresse||"",presents:"",points:[],prochaine:"",remarques:""});
+ $$("[data-e]").forEach(b=>b.onclick=()=>crForm(JSON.parse(JSON.stringify((S.ops[b.dataset.e]||S.done[b.dataset.e]).data))))}
+function crView(c){const pts=(c.points||[]).map((p,i)=>`<div class="card"><b>Point ${i+1}</b> ${p.lot?`<span class="b">Lot ${esc(p.lot)}</span>`:""} ${p.resp?`<span class="muted">${esc(p.resp)}</span>`:""} ${p.echeance?`<span class="muted">échéance ${esc(p.echeance)}</span>`:""}<div style="white-space:pre-wrap">${esc(p.texte)}</div></div>`).join("");
+ $("#main").innerHTML=`<div class="card"><h2>CR n°${esc(c.numero)} – ${fr(c.date)}</h2><div class="muted">${esc(c.lieu||"")}</div>${c.presents?`<h3>Présents / excusés</h3><div style="white-space:pre-wrap">${esc(c.presents)}</div>`:""}</div>
+ ${pts?`<h2>Points</h2>${pts}`:""}${c.remarques?`<div class="card"><h3>Remarques</h3><div style="white-space:pre-wrap">${esc(c.remarques)}</div></div>`:""}${c.prochaine?`<div class="card"><h3>Prochaine réunion</h3>${esc(c.prochaine)}</div>`:""}
+ ${c.texte?`<div class="card"><h3>Texte du compte rendu${c.importe?" importé":""}</h3><div class="muted">Texte extrait du document : le fichier d'origine fait foi (sur le PC).</div><div style="white-space:pre-wrap;margin-top:6px">${esc(c.texte)}</div></div>`:(c.importe&&!pts?'<div class="card muted">Texte non lisible : consultez le fichier d\'origine sur le PC.</div>':"")}
+ <div class="row"><button class="s" id="v_ko">Retour</button></div>`;$("#v_ko").onclick=render}
+async function crForm(cr){const lots=S.snap.lots||[];
+ const ptHtml=async()=>{let h="";for(let i=0;i<cr.points.length;i++){const p=cr.points[i];h+=`<div class="card" data-i="${i}"><b>Point ${i+1}</b><textarea class="pt">${esc(p.texte)}</textarea><div class="row"><select class="pl"><option value="">Lot…</option>${lots.map(l=>`<option value="${esc(l.numero)}" ${p.lot===l.numero?"selected":""}>Lot ${esc(l.numero)}</option>`).join("")}</select><input class="pr" placeholder="Responsable" value="${esc(p.resp)}"><input class="pe" type="date" value="${esc(p.echeance)}"></div>
+  ${await thumbs(p.photos)}<div class="row" style="margin-top:6px"><input type="file" class="pp" accept="image/*" multiple><button class="d pd">Supprimer</button></div></div>`}return h};
+ const draw=async()=>{$("#main").innerHTML=`<div class="card"><h2>Compte rendu de chantier n°<input id="c_num" style="width:90px;display:inline" value="${esc(cr.numero)}"></h2>
+  <label>Date</label><input type="date" id="c_date" value="${esc(cr.date)}"><label>Lieu</label><input id="c_lieu" value="${esc(cr.lieu)}"><label>Présents / excusés</label><textarea id="c_pres">${esc(cr.presents)}</textarea></div>
+  <h2>Points</h2><div id="pts">${await ptHtml()}</div><button class="s" id="addp">+ Ajouter un point</button>
+  <div class="card"><label>Remarques générales</label><textarea id="c_rem">${esc(cr.remarques)}</textarea><label>Prochaine réunion</label><input id="c_next" value="${esc(cr.prochaine)}" placeholder="ex : mardi 16/12 à 9h30"></div>
+  <div class="row"><button class="p" id="c_ok">Enregistrer</button><button class="s" id="c_ko">Retour</button></div>`;
+  $("#addp").onclick=async()=>{read();cr.points.push({texte:"",lot:"",resp:"",echeance:"",photos:[]});draw()};$("#c_ko").onclick=render;
+  $$("[data-i]").forEach(el=>{const i=+el.dataset.i;$(".pd",el).onclick=()=>{read();cr.points.splice(i,1);draw()};$(".pp",el).onchange=async e=>{read();cr.points[i].photos.push(...await addPhotos(e.target.files));draw()}});
+  $("#c_ok").onclick=async()=>{read();await putOp("cr","cr:"+cr.id,cr);msg("Compte rendu enregistré sur l'appareil");render()}};
+ const read=()=>{cr.numero=$("#c_num").value;cr.date=$("#c_date").value;cr.lieu=$("#c_lieu").value;cr.presents=$("#c_pres").value;cr.remarques=$("#c_rem").value;cr.prochaine=$("#c_next").value;
+  $$("[data-i]").forEach(el=>{const p=cr.points[+el.dataset.i];p.texte=$(".pt",el).value;p.lot=$(".pl",el).value;p.resp=$(".pr",el).value;p.echeance=$(".pe",el).value})};
+ draw()}
+
+// --- Réglages
+function reglages(m){m.innerHTML=`<div class="card"><h2>Synchronisation GitHub</h2><p class="muted">Dépôt PRIVÉ des données. Le jeton (« fine-grained », accès Contents lecture/écriture à ce seul dépôt) reste uniquement sur cet appareil.</p>
+ <label>Propriétaire (compte GitHub)</label><input id="g_o" value="${esc(CFG.owner||"")}" autocapitalize="off"><label>Dépôt de données</label><input id="g_r" value="${esc(CFG.repo||"")}" autocapitalize="off"><label>Branche</label><input id="g_b" value="${esc(CFG.branch||"main")}" autocapitalize="off">
+ <label>Jeton d'accès</label><input id="g_t" type="password" value="${esc(CFG.token||"")}" autocapitalize="off"><label>Nom de l'appareil</label><input id="g_d" value="${esc(CFG.device||"iPad")}">
+ <button class="p" id="g_ok" style="margin-top:10px">Enregistrer</button></div>
+ <div class="card"><h2>Affaire affichée</h2><select id="g_n">${Object.keys(S.all||{}).map(n=>`<option ${n===S.num?"selected":""}>${esc(n)}</option>`).join("")}</select></div>
+ <div class="card"><p class="muted">${Object.keys(S.ops).length} modification(s) en attente de synchronisation. Dernière synchro : ${esc(S.last||"jamais")}</p></div>`;
+ $("#g_ok").onclick=async()=>{CFG={owner:$("#g_o").value.trim(),repo:$("#g_r").value.trim(),branch:$("#g_b").value.trim()||"main",token:$("#g_t").value.trim(),device:$("#g_d").value.trim()||"iPad"};await kv.set("cfg",CFG);msg("Réglages enregistrés")};
+ $("#g_n").onchange=async e=>{S.num=e.target.value;await kv.set("num",S.num);S.snap=S.all[S.num];S.lot=""}}
+
+// ---------- GitHub (API Contents)
+const B64=s=>btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+function gh(path,opt={}){const u=`https://api.github.com/repos/${CFG.owner}/${CFG.repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`+(opt.method==="PUT"?"":`?ref=${encodeURIComponent(CFG.branch)}`);
+ return fetch(u,{...opt,headers:{Authorization:"Bearer "+CFG.token,Accept:opt.raw?"application/vnd.github.raw+json":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",...(opt.headers||{})}})}
+async function ghPut(path,content,b64){const body={message:"terrain "+CFG.device,content:b64?content:B64(content),branch:CFG.branch};
+ const r=await gh(path,{method:"PUT",body:JSON.stringify(body)});if(!r.ok)throw new Error(`Envoi ${path} : ${r.status} ${(await r.text()).slice(0,120)}`)}
+const blob64=b=>new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(f.result.split(",")[1]);f.readAsDataURL(b)});
+async function sync(){if(!CFG.token||!CFG.owner||!CFG.repo){S.tab="reg";render();return msg("Renseignez d'abord le dépôt et le jeton.")}
+ if(!navigator.onLine)return msg("Pas de réseau : les modifications restent sur l'appareil.");
+ $("#bsync").disabled=true;let sent=0,log=[];
+ try{ // 1) envoi du journal (un fichier nouveau par synchro : aucun conflit possible)
+  const byNum={};for(const o of Object.values(S.ops))(byNum[o.num]??=[]).push(o);
+  const stamp=nowIso().replace(/[-:]/g,"").slice(0,15);
+  for(const [num,ops] of Object.entries(byNum)){
+   for(const o of ops){for(const pid of [...(o.data.photos||[]),...((o.data.points||[]).flatMap(p=>p.photos||[]))]){const b=await kv.get("photo:"+pid);if(b)try{await ghPut(`terrain/${num}/photos/${pid}.jpg`,await blob64(b),true)}catch(e){if(!/422/.test(e.message))throw e}}}
+   await ghPut(`terrain/${num}/${stamp}_${CFG.device.replace(/[^\w-]/g,"")}.json`,JSON.stringify({app:"suivi-terrain",v:1,device:CFG.device,envoye:nowIso(),num,ops},null,1));
+   for(const o of ops){S.done[o.key]=o;delete S.ops[o.key];sent++}await kv.set("done",S.done);await kv.set("ops",S.ops)}
+  // 2) réception des instantanés publiés par le PC
+  const r=await gh("affaires");if(r.status===404){log.push("Aucune affaire publiée par le PC.")}else if(!r.ok)throw new Error("Lecture : "+r.status);
+  else{const all=await kv.get("all",{});for(const d of (await r.json()).filter(x=>x.type==="dir")){const f=await gh(`affaires/${d.name}/snapshot.json`,{raw:true});if(f.ok)all[d.name]=await f.json()}
+   const rc=await gh("affaires/_consultations.json",{raw:true});const cons=rc.ok?await rc.json():null;
+   for(const n in all)if(cons&&all[n])all[n].consultations=cons;
+   await kv.set("all",all);S.all=all;if(!S.num||!all[S.num])S.num=Object.keys(all)[0]||"";await kv.set("num",S.num);S.snap=all[S.num]||null;log.push(Object.keys(all).length+" affaire(s) reçue(s)")}
+  S.last=new Date().toLocaleString("fr-FR");await kv.set("last",S.last);msg(`Synchronisé : ${sent} modification(s) envoyée(s). ${log.join(" ")}`,6000)
+ }catch(e){msg("Échec : "+e.message+"\nLes modifications restent sur l'appareil.",0)}
+ $("#bsync").disabled=false;render()}
+$("#bsync").onclick=sync;
+(async()=>{await loadAll();S.all=await kv.get("all",{});S.last=await kv.get("last","");S.snap=S.all[S.num]||(Object.keys(S.all)[0]?S.all[S.num=Object.keys(S.all)[0]]:null);
+ if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+ if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();render()})();
+</script></body></html>
